@@ -298,6 +298,30 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
         results = [json.loads(e["item"]["output"]) for e in self.ws.sent if e["type"] == "conversation.item.create"]
         self.assertEqual([r["status"] for r in results], ["error", "queued"])
 
+    async def test_tool_validation_uses_the_advertised_allowed_and_required_fields(self):
+        from kiohermes.realtime import TOOLS
+
+        definitions = copy.deepcopy(TOOLS)
+        definitions[0]["parameters"]["properties"]["purpose"] = {"type": "string"}
+        definitions[1]["parameters"]["required"] = ["provider"]
+        with patch("kiohermes.realtime.TOOLS", definitions):
+            await self.voice.start()
+            self.ws.feed(self.tool("allowed", arguments={"text": "fixture task", "purpose": "fixture"}))
+            self.ws.feed(self.tool("missing-required", name="new_session", arguments={}))
+            self.ws.feed(self.tool("invalid-type", arguments={"text": "fixture task", "purpose": 3}))
+            self.ws.feed(self.tool("unknown-field", arguments={"text": "fixture task", "unadvertised": "fixture"}))
+            await turns(30)
+        self.assertEqual(self.calls, [("agent_task", {"text": "fixture task", "purpose": "fixture"})])
+        outputs = {
+            e["item"]["call_id"]: json.loads(e["item"]["output"])["status"]
+            for e in self.ws.sent
+            if e["type"] == "conversation.item.create"
+        }
+        self.assertEqual(
+            outputs,
+            {"allowed": "queued", "missing-required": "error", "invalid-type": "error", "unknown-field": "error"},
+        )
+
     async def test_completed_callback_receipt_and_response_done_deduplicate(self):
         async def execute(operation, arguments):
             self.calls.append((operation, arguments))

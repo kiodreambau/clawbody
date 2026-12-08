@@ -49,6 +49,58 @@ class InstallerTest(unittest.TestCase):
             saved = json.loads((home / ".config/kiohermes/desktop.json").read_text())
             self.assertEqual(saved["runtime_python"], str(interpreter))
 
+    def test_robot_and_desktop_jobs_preserve_policy_backups_and_build_order(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            python = home / "runtime-python"
+            robot = home / "robot-python"
+            serial = home / "fixture-serial"
+            for path in (python, robot, serial):
+                path.touch()
+            calls = []
+
+            def run(args, **kwargs):
+                calls.append(args)
+                if "swiftc" in str(args[0]):
+                    Path(args[-1]).write_bytes(b"UNIT TEST COMPILER FIXTURE")
+                return subprocess.CompletedProcess(args, 0, stdout=b"{}")
+
+            with (
+                patch("kiohermes.install.sys.platform", "darwin"),
+                patch("kiohermes.install.os.geteuid", return_value=501),
+                patch("kiohermes.install.Path.home", return_value=home),
+                patch("kiohermes.install.subprocess.run", side_effect=run),
+            ):
+                install(python, robot_python=robot, serial=str(serial))
+                config = home / ".config/kiohermes/desktop.json"
+                agents = home / "Library/LaunchAgents"
+                before = {path: path.read_bytes() for path in [config, *agents.glob("*.plist")]}
+                result = install(python, robot_python=robot, serial=str(serial), replace=True)
+            for path, content in before.items():
+                backups = list(path.parent.glob(path.name + ".backup-*"))
+                self.assertEqual(len(backups), 1)
+                self.assertEqual(backups[0].read_bytes(), content)
+            self.assertEqual(
+                [Path(args[0]).name for args in calls], [python.name, "swiftc", "codesign", "codesign"] * 2
+            )
+            self.assertFalse(result["activated"])
+            self.assertEqual(len(result["launch_agents"]), 2)
+            jobs = [plistlib.loads(Path(path).read_bytes()) for path in result["launch_agents"]]
+            for job in jobs:
+                self.assertTrue(job["RunAtLoad"])
+                self.assertEqual(job["KeepAlive"], {"SuccessfulExit": False})
+                self.assertEqual(job["ThrottleInterval"], 30)
+                self.assertEqual(job["Umask"], 0o077)
+                self.assertEqual(job["EnvironmentVariables"]["HF_HUB_OFFLINE"], "1")
+            robot_args = jobs[1]["ProgramArguments"]
+            self.assertEqual(robot_args[:4], [str(robot), "-I", "-m", "reachy_mini.daemon.app.main"])
+            for flag in ("--no-media", "--no-wake-up-on-start", "--no-goto-sleep-on-stop", "--no-preload-datasets"):
+                self.assertIn(flag, robot_args)
+            self.assertEqual(robot_args[robot_args.index("--serialport") + 1], str(serial))
+            self.assertEqual(robot_args[robot_args.index("--fastapi-host") + 1], "127.0.0.1")
+
     def test_cli_activation_failure_is_nonzero_and_never_activated(self):
         import contextlib
         import io

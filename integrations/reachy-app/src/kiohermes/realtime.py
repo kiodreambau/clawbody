@@ -359,24 +359,22 @@ class RealtimeVoice:
     @staticmethod
     def _arguments(event):
         name = event.get("name")
-        if name not in {t["name"] for t in TOOLS}:
+        definition = next((tool for tool in TOOLS if tool["name"] == name), None)
+        if definition is None:
             raise ValueError("Unknown tool")
         encoded = event.get("arguments", "{}")
         if not isinstance(encoded, str) or len(encoded) > 16000:
             raise ValueError("Invalid arguments")
         args = json.loads(encoded)
-        allowed = {
-            "agent_task": {"text"},
-            "new_session": {"provider", "model"},
-            "session_models": set(),
-            "session_current": set(),
-        }[name]
+        parameters = definition["parameters"]
+        allowed = set(parameters["properties"])
+        required = set(parameters["required"])
         if not isinstance(args, dict) or set(args) - allowed:
             raise ValueError("Invalid arguments")
         if any(not isinstance(value, str) or not value.strip() for value in args.values()):
             raise ValueError("Invalid arguments")
-        if name == "agent_task" and "text" not in args:
-            raise ValueError("Missing task")
+        if required - set(args):
+            raise ValueError("Missing required arguments")
         return name, args
 
     async def _run_tool(self, event):
