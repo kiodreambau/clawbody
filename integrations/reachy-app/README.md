@@ -51,6 +51,14 @@ The installer creates `~/Applications/kiohermes.app` and a user LaunchAgent. It 
 open an audio device or test a microphone. Use `--replace` when deliberately updating an
 existing installation; configuration/plist backups are retained. The interpreter path is
 versioned so source-folder edits do not silently change the deployed runtime.
+The packaged `src/kiohermes/assets/KioHermesDesktop.swift` is the canonical native source;
+CI compiles that same source rather than a separate copy. The standalone archives include
+this repository's Apache 2.0 `LICENSE`.
+
+If macOS or supervision rejects `launchctl` activation, the CLI exits nonzero with
+`activated: false`: installation files may exist, but activation is unconfirmed. Have the
+owner run the documented installer from an external local shell. Do not retry through
+alternate verbs, wrappers or detached execution to bypass a supervision restriction.
 
 For GUI-independent hardware startup, first deliberately stop the previous robot manager,
 then pass the **actual installed SDK interpreter** and **actual USB serial path**:
@@ -84,6 +92,13 @@ kiohermes off                          # closes voice; keeps the program ready
 `--wait` waits for the real native agent result. Stable `--submission-id` values help recover
 an ambiguous connection failure without executing a task twice. Do not select a different
 “latest” session on every request.
+
+Creating a native session closes the existing Realtime connection and its pending callbacks,
+including when requested by a voice tool. Voice stays **off**; the next explicit `on` creates
+an empty provider context without replaying the old conversation or sending a startup response.
+The created native session remains selected even if voice cleanup reports a failure.
+`session bind` and `session current` read the selected provider/model from native `model.options`
+without starting an inference or changing the owner's global model.
 
 A small explicit head test is available, with no antenna command and a measured return:
 
@@ -160,7 +175,9 @@ be reported according to the accompanying release verification, not inferred fro
 The optional existing Reachy SDK entry remains named **`kiohermes`**, requests `no_media` and
 serves no toy web interface. When the login runtime already owns the socket, the SDK view
 observes it instead of launching a duplicate. Stop of that view does not stop the independent
-login runtime.
+login runtime. When launching its own child, the adapter prefers `runtime_python` from
+`~/.config/kiohermes/desktop.json`; it does not assume the SDK's apps environment carries
+this package's current Python/aiohttp dependencies.
 
 The existing Buzz Citizen **`kiohermes`** must be retained. This package does not create a new
 identity, escalate channel roles, or impersonate the owner. An authorized Buzz harness can use

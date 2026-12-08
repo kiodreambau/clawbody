@@ -1,4 +1,5 @@
 """Protocol fixtures only. Fake websocket + fake audio; never provider/hardware."""
+
 import asyncio
 import base64
 import copy
@@ -10,7 +11,7 @@ from unittest.mock import patch
 
 import aiohttp
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 class FakeAudio:
@@ -21,17 +22,21 @@ class FakeAudio:
         self.clears = 0
         self.played_bytes = 0
         self.pcm = []
+
     async def start(self, callback):
         self.starts += 1
         self.callback = callback
         self.running = True
+
     async def stop(self):
         self.stops += 1
         self.running = False
         self.pcm.clear()
+
     def clear(self):
         self.clears += 1
         self.pcm.clear()
+
     def play(self, pcm):
         self.pcm.append(pcm)
 
@@ -44,19 +49,23 @@ class FakeWebSocket:
         self.acknowledgment = acknowledgment
         self.denied = denied
         self.updated = asyncio.Event()
-        self.feed({'type': 'session.created'})
+        self.feed({"type": "session.created"})
+
     def feed(self, event):
-        self.incoming.put_nowait(aiohttp.WSMessage(aiohttp.WSMsgType.TEXT, json.dumps(event), ''))
+        self.incoming.put_nowait(aiohttp.WSMessage(aiohttp.WSMsgType.TEXT, json.dumps(event), ""))
+
     async def receive(self):
         return await self.incoming.get()
+
     async def send_json(self, event):
         self.sent.append(copy.deepcopy(event))
-        if event['type'] == 'session.update':
+        if event["type"] == "session.update":
             self.updated.set()
             if self.denied:
-                self.feed({'type': 'error', 'error': {'message': 'denied sk-fixture-secret'}})
+                self.feed({"type": "error", "error": {"message": "denied sk-fixture-secret"}})
             elif self.acknowledgment:
-                self.feed({'type': 'session.updated', 'session': event['session']})
+                self.feed({"type": "session.updated", "session": event["session"]})
+
     async def close(self):
         self.closed = True
 
@@ -66,9 +75,11 @@ class FakeSession:
         self.ws = ws
         self.closed = False
         self.connect = None
+
     async def ws_connect(self, url, **kwargs):
         self.connect = (url, kwargs)
         return self.ws
+
     async def close(self):
         self.closed = True
 
@@ -81,16 +92,18 @@ async def turns(count=12):
 class RealtimeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         from kiohermes.realtime import RealtimeVoice
+
         self.ws = FakeWebSocket()
         self.session = FakeSession(self.ws)
         self.audio = FakeAudio()
         self.calls = []
+
         async def execute(operation, arguments):
             self.calls.append((operation, arguments))
-            return {'status': 'queued', 'job_id': 'job-1'}
-        self.voice = RealtimeVoice('sk-fixture-secret', execute=execute,
-                                   audio_factory=lambda: self.audio)
-        self.patch = patch('kiohermes.realtime.aiohttp.ClientSession', return_value=self.session)
+            return {"status": "queued", "job_id": "job-1"}
+
+        self.voice = RealtimeVoice("sk-fixture-secret", execute=execute, audio_factory=lambda: self.audio)
+        self.patch = patch("kiohermes.realtime.aiohttp.ClientSession", return_value=self.session)
         self.patch.start()
         self.addCleanup(self.patch.stop)
         self.addAsyncCleanup(self.voice.stop)
@@ -100,27 +113,28 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
         start = asyncio.create_task(self.voice.start())
         await self.ws.updated.wait()
         self.assertEqual(self.audio.starts, 0)
-        config = self.ws.sent[0]['session']
-        self.assertEqual(config['model'], 'gpt-realtime-2.1')
-        self.assertEqual(config['audio']['output']['voice'], 'marin')
-        self.assertEqual(config['audio']['input']['format'], {'type': 'audio/pcm', 'rate': 24000})
-        self.assertNotIn('transcription', config['audio']['input'])
-        self.assertTrue(config['audio']['input']['turn_detection']['interrupt_response'])
-        self.ws.feed({'type': 'session.updated', 'session': config})
+        config = self.ws.sent[0]["session"]
+        self.assertEqual(config["model"], "gpt-realtime-2.1")
+        self.assertEqual(config["audio"]["output"]["voice"], "marin")
+        self.assertEqual(config["audio"]["input"]["format"], {"type": "audio/pcm", "rate": 24000})
+        self.assertNotIn("transcription", config["audio"]["input"])
+        self.assertTrue(config["audio"]["input"]["turn_detection"]["interrupt_response"])
+        self.ws.feed({"type": "session.updated", "session": config})
         await start
         self.assertTrue(self.voice.running)
-        await self.audio.callback(b'\x01\x00' * 480)
-        self.assertEqual(self.ws.sent[-1]['type'], 'input_audio_buffer.append')
-        self.assertEqual(base64.b64decode(self.ws.sent[-1]['audio']), b'\x01\x00' * 480)
-        self.assertNotIn('sk-fixture-secret', repr(self.voice))
-        self.assertEqual(self.session.connect[1]['headers']['Authorization'], 'Bearer sk-fixture-secret')
+        await self.audio.callback(b"\x01\x00" * 480)
+        self.assertEqual(self.ws.sent[-1]["type"], "input_audio_buffer.append")
+        self.assertEqual(base64.b64decode(self.ws.sent[-1]["audio"]), b"\x01\x00" * 480)
+        self.assertNotIn("sk-fixture-secret", repr(self.voice))
+        self.assertEqual(self.session.connect[1]["headers"]["Authorization"], "Bearer sk-fixture-secret")
 
     async def test_denial_never_opens_audio_or_exposes_error_body(self):
         from kiohermes.realtime import RealtimeError
+
         self.ws.denied = True
         with self.assertRaises(RealtimeError) as caught:
             await self.voice.start()
-        self.assertNotIn('sk-fixture-secret', str(caught.exception))
+        self.assertNotIn("sk-fixture-secret", str(caught.exception))
         self.assertIsNone(caught.exception.__cause__)
         self.assertEqual(self.audio.starts, 0)
         self.assertTrue(self.ws.closed)
@@ -150,17 +164,19 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stop_clears_audio_and_cancels_pending_tools(self):
         entered, cancelled = asyncio.Event(), asyncio.Event()
+
         async def execute(operation, arguments):
             entered.set()
             try:
                 await asyncio.Event().wait()
             finally:
                 cancelled.set()
+
         self.voice.execute = execute
         await self.voice.start()
-        self.ws.feed(self.tool('pending'))
+        self.ws.feed(self.tool("pending"))
         await entered.wait()
-        self.audio.play(b'\0\0')
+        self.audio.play(b"\0\0")
         await self.voice.stop()
         self.assertTrue(cancelled.is_set())
         self.assertFalse(self.audio.running)
@@ -169,50 +185,63 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.voice.running)
 
     @staticmethod
-    def tool(call_id='call-1', name='agent_task', arguments=None):
-        return {'type': 'response.output_item.done', 'response_id': 'r1',
-                'item': {'type': 'function_call', 'status': 'completed', 'call_id': call_id,
-                         'name': name, 'arguments': json.dumps(
-                             {'text': 'do work'} if arguments is None else arguments)}}
+    def tool(call_id="call-1", name="agent_task", arguments=None):
+        return {
+            "type": "response.output_item.done",
+            "response_id": "r1",
+            "item": {
+                "type": "function_call",
+                "status": "completed",
+                "call_id": call_id,
+                "name": name,
+                "arguments": json.dumps({"text": "do work"} if arguments is None else arguments),
+            },
+        }
 
     async def test_duplicate_tool_guard_and_truthful_queued_continuation(self):
         await self.voice.start()
-        self.ws.feed({'type': 'response.created', 'response': {'id': 'r1'}})
+        self.ws.feed({"type": "response.created", "response": {"id": "r1"}})
         self.ws.feed(self.tool())
         self.ws.feed(self.tool())
         await turns()
-        self.assertEqual(self.calls, [('agent_task', {'text': 'do work'})])
-        results = [e for e in self.ws.sent if e['type'] == 'conversation.item.create']
+        self.assertEqual(self.calls, [("agent_task", {"text": "do work"})])
+        results = [e for e in self.ws.sent if e["type"] == "conversation.item.create"]
         self.assertEqual(len(results), 1)
-        self.assertEqual(json.loads(results[0]['item']['output'])['status'], 'queued')
-        self.assertNotIn('response.create', [e['type'] for e in self.ws.sent])
-        self.ws.feed({'type': 'response.done', 'response': {'id': 'r1', 'status': 'completed'}})
+        self.assertEqual(json.loads(results[0]["item"]["output"])["status"], "queued")
+        self.assertNotIn("response.create", [e["type"] for e in self.ws.sent])
+        self.ws.feed({"type": "response.done", "response": {"id": "r1", "status": "completed"}})
         await turns()
-        self.assertEqual([e['type'] for e in self.ws.sent].count('response.create'), 1)
+        self.assertEqual([e["type"] for e in self.ws.sent].count("response.create"), 1)
 
     async def test_cancelled_function_arguments_do_not_execute_side_effects(self):
         await self.voice.start()
-        self.ws.feed({'type': 'response.function_call_arguments.done', 'response_id': 'cancelled-r',
-                      'call_id': 'cancelled-call', 'name': 'agent_task',
-                      'arguments': '{"text":"do not execute"}'})
-        self.ws.feed({'type': 'response.done', 'response': {'id': 'cancelled-r',
-                      'status': 'cancelled', 'output': []}})
+        self.ws.feed(
+            {
+                "type": "response.function_call_arguments.done",
+                "response_id": "cancelled-r",
+                "call_id": "cancelled-call",
+                "name": "agent_task",
+                "arguments": '{"text":"do not execute"}',
+            }
+        )
+        self.ws.feed({"type": "response.done", "response": {"id": "cancelled-r", "status": "cancelled", "output": []}})
         await turns()
         self.assertEqual(self.calls, [])
 
     async def test_new_session_missing_model_delegated_without_invention(self):
         await self.voice.start()
-        self.ws.feed(self.tool(name='new_session', arguments={}))
+        self.ws.feed(self.tool(name="new_session", arguments={}))
         await turns()
-        self.assertEqual(self.calls, [('new_session', {})])
+        self.assertEqual(self.calls, [("new_session", {})])
 
     async def test_immediate_stop_reaps_unstarted_tool_coroutine(self):
         import gc
         import warnings
+
         await self.voice.start()
         with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter('always')
-            self.ws.feed(self.tool('cancel-before-start'))
+            warnings.simplefilter("always")
+            self.ws.feed(self.tool("cancel-before-start"))
             await asyncio.sleep(0)
             await self.voice.stop()
             await turns()
@@ -222,12 +251,13 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_mismatched_ack_never_opens_audio(self):
         from kiohermes.realtime import RealtimeError
+
         self.ws.acknowledgment = False
         task = asyncio.create_task(self.voice.start())
         await self.ws.updated.wait()
-        config = copy.deepcopy(self.ws.sent[0]['session'])
-        config['audio']['output']['format']['rate'] = 48000
-        self.ws.feed({'type': 'session.updated', 'session': config})
+        config = copy.deepcopy(self.ws.sent[0]["session"])
+        config["audio"]["output"]["format"]["rate"] = 48000
+        self.ws.feed({"type": "session.updated", "session": config})
         with self.assertRaises(RealtimeError):
             await task
         self.assertEqual(self.audio.starts, 0)
@@ -235,8 +265,9 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_startup_timeout_is_sanitized_and_closes_connection(self):
         from kiohermes.realtime import RealtimeError
+
         self.ws.acknowledgment = False
-        self.voice.START_TIMEOUT = .01
+        self.voice.START_TIMEOUT = 0.01
         with self.assertRaises(RealtimeError):
             await self.voice.start()
         self.assertEqual(self.audio.starts, 0)
@@ -244,8 +275,8 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_connection_loss_stops_audio_and_clears_pcm(self):
         await self.voice.start()
-        self.audio.play(b'\0\0')
-        self.ws.incoming.put_nowait(aiohttp.WSMessage(aiohttp.WSMsgType.CLOSED, None, ''))
+        self.audio.play(b"\0\0")
+        self.ws.incoming.put_nowait(aiohttp.WSMessage(aiohttp.WSMsgType.CLOSED, None, ""))
         await turns()
         self.assertFalse(self.voice.running)
         self.assertFalse(self.audio.running)
@@ -256,38 +287,40 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_tools_validate_allowlist_and_never_report_unconfirmed_completion(self):
         async def execute(operation, arguments):
             self.calls.append((operation, arguments))
-            return 'Finished the task'  # A string alone is not a completion receipt.
+            return "Finished the task"  # A string alone is not a completion receipt.
+
         self.voice.execute = execute
         await self.voice.start()
-        self.ws.feed(self.tool('bad', name='exec_shell', arguments={'text': 'ls'}))
-        self.ws.feed(self.tool('string'))
+        self.ws.feed(self.tool("bad", name="exec_shell", arguments={"text": "ls"}))
+        self.ws.feed(self.tool("string"))
         await turns()
-        self.assertEqual(self.calls, [('agent_task', {'text': 'do work'})])
-        results = [json.loads(e['item']['output']) for e in self.ws.sent
-                   if e['type'] == 'conversation.item.create']
-        self.assertEqual([r['status'] for r in results], ['error', 'queued'])
+        self.assertEqual(self.calls, [("agent_task", {"text": "do work"})])
+        results = [json.loads(e["item"]["output"]) for e in self.ws.sent if e["type"] == "conversation.item.create"]
+        self.assertEqual([r["status"] for r in results], ["error", "queued"])
 
     async def test_completed_callback_receipt_and_response_done_deduplicate(self):
         async def execute(operation, arguments):
             self.calls.append((operation, arguments))
-            return {'completed': True, 'result': 'fixture complete'}
+            return {"completed": True, "result": "fixture complete"}
+
         self.voice.execute = execute
         await self.voice.start()
-        self.ws.feed({'type': 'response.created', 'response': {'id': 'r1'}})
+        self.ws.feed({"type": "response.created", "response": {"id": "r1"}})
         tool = self.tool()
         self.ws.feed(tool)
-        self.ws.feed({'type': 'response.done', 'response': {'id': 'r1', 'status': 'completed',
-                                                          'output': [tool['item']]}})
+        self.ws.feed(
+            {"type": "response.done", "response": {"id": "r1", "status": "completed", "output": [tool["item"]]}}
+        )
         await turns()
-        results = [json.loads(e['item']['output']) for e in self.ws.sent
-                   if e['type'] == 'conversation.item.create']
+        results = [json.loads(e["item"]["output"]) for e in self.ws.sent if e["type"] == "conversation.item.create"]
         self.assertEqual(len(self.calls), 1)
-        self.assertEqual(results[0]['status'], 'completed')
+        self.assertEqual(results[0]["status"], "completed")
 
     async def test_failed_or_retried_tool_never_repeats_callback(self):
         async def execute(operation, arguments):
             self.calls.append((operation, arguments))
-            raise RuntimeError('sk-fixture-secret provider detail')
+            raise RuntimeError("sk-fixture-secret provider detail")
+
         self.voice.execute = execute
         await self.voice.start()
         self.ws.feed(self.tool())
@@ -295,10 +328,10 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
         self.ws.feed(self.tool())
         await turns()
         self.assertEqual(len(self.calls), 1)
-        results = [e for e in self.ws.sent if e['type'] == 'conversation.item.create']
+        results = [e for e in self.ws.sent if e["type"] == "conversation.item.create"]
         self.assertEqual(len(results), 1)
-        self.assertNotIn('sk-fixture-secret', results[0]['item']['output'])
-        self.assertEqual(json.loads(results[0]['item']['output'])['status'], 'error')
+        self.assertNotIn("sk-fixture-secret", results[0]["item"]["output"])
+        self.assertEqual(json.loads(results[0]["item"]["output"])["status"], "error")
 
     async def test_call_dedupe_survives_explicit_stop_start_same_instance(self):
         await self.voice.start()
@@ -308,7 +341,7 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
         await self.voice.stop()
         self.ws = FakeWebSocket()
         self.session = FakeSession(self.ws)
-        with patch('kiohermes.realtime.aiohttp.ClientSession', return_value=self.session):
+        with patch("kiohermes.realtime.aiohttp.ClientSession", return_value=self.session):
             await self.voice.start()
             self.ws.feed(self.tool())
             await turns()
@@ -316,23 +349,30 @@ class RealtimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_barge_in_discards_pcm_and_truncates_to_heard_audio(self):
         await self.voice.start()
-        self.ws.feed({'type': 'response.created', 'response': {'id': 'r1'}})
-        delta = {'type': 'response.output_audio.delta', 'response_id': 'r1', 'item_id': 'item1',
-                 'content_index': 0, 'delta': base64.b64encode(bytes(9600)).decode()}
+        self.ws.feed({"type": "response.created", "response": {"id": "r1"}})
+        delta = {
+            "type": "response.output_audio.delta",
+            "response_id": "r1",
+            "item_id": "item1",
+            "content_index": 0,
+            "delta": base64.b64encode(bytes(9600)).decode(),
+        }
         self.ws.feed(delta)
         await turns()
         self.assertEqual(len(self.audio.pcm), 1)
         self.audio.played_bytes = 4800
-        self.ws.feed({'type': 'input_audio_buffer.speech_started'})
+        self.ws.feed({"type": "input_audio_buffer.speech_started"})
         self.ws.feed(delta)  # Already-in-flight old chunks must not resume playback.
         await turns()
         self.assertEqual(self.audio.pcm, [])
-        truncate = [e for e in self.ws.sent if e['type'] == 'conversation.item.truncate']
-        self.assertEqual(truncate, [{'type': 'conversation.item.truncate', 'item_id': 'item1',
-                                    'content_index': 0, 'audio_end_ms': 100}])
+        truncate = [e for e in self.ws.sent if e["type"] == "conversation.item.truncate"]
+        self.assertEqual(
+            truncate,
+            [{"type": "conversation.item.truncate", "item_id": "item1", "content_index": 0, "audio_end_ms": 100}],
+        )
         # interrupt_response=true means VAD cancels server-side, not double cancel.
-        self.assertNotIn('response.cancel', [e['type'] for e in self.ws.sent])
+        self.assertNotIn("response.cancel", [e["type"] for e in self.ws.sent])
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()
