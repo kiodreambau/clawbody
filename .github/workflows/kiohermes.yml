@@ -1,0 +1,37 @@
+name: kiohermes runtime
+on:
+  pull_request:
+    paths:
+      - 'integrations/reachy-app/**'
+      - 'native/KioHermesDesktop.swift'
+      - 'scripts/build-kiohermes-release.py'
+      - '.github/workflows/kiohermes.yml'
+  push:
+    branches: ['feat/kiohermes-runtime']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  software:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install build and runtime dependencies
+        run: python -m pip install build -e integrations/reachy-app
+      - name: Software and protocol fixtures only - no audio hardware
+        run: python -I -m unittest discover -s integrations/reachy-app/tests -v
+      - name: Build wheel, source archive and checksums
+        run: python scripts/build-kiohermes-release.py
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: kiohermes-runtime
+          path: dist/kiohermes/
+  macos-host:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Compile desktop host without launching it or opening audio
+        run: swiftc -target "$(uname -m)-apple-macos14.0" native/KioHermesDesktop.swift -o "$RUNNER_TEMP/kiohermes-desktop"

@@ -35,6 +35,8 @@ tags:
 
 **Kiyo auf diesem Fork:** [Sprachmodus, Agentenwechsel und CLI einrichten](KIYO.md).
 
+**kiohermes Runtime:** [Eigenständige CLI, native Hermes-Sitzungen, OpenAI Realtime und macOS-Autostart](integrations/reachy-app/README.md). Dieser separate Einstieg startet stumm, verwendet keinen lokalen Sprachmodell-Fallback und benötigt keine Antennengesten. Die ältere ClawBody-/Kiyo-Konfiguration darunter bleibt aus Kompatibilitätsgründen erhalten.
+
 **Give your OpenClaw AI agent a physical robot body!**
 
 ClawBody combines OpenClaw's AI intelligence with Reachy Mini's expressive robot body. This fork defaults to the local OpenClaw/Codex subscription bridge when no `OPENAI_API_KEY` is configured, and can still use the OpenAI Realtime API when an API key is available.
